@@ -358,7 +358,7 @@ interface WorkItem {
 
 | 컴포넌트 | 위치 | 설명 |
 |---------|------|------|
-| BottomSheetModal | `components/common/` | 하단 슬라이드업 모달 (overlay + slide-up 애니메이션) |
+| BottomSheetModal | `components/common/` | 하단 슬라이드업 모달 (overlay + slide-up 애니메이션, Keyboard 리스너 기반 키보드 회피, 스와이프 닫기) |
 | WheelPicker | `components/common/` | iOS 스타일 드럼 롤 피커 (Animated.FlatList 기반) |
 | WorkCard | `components/worker/weeklyCalendar/` | 근무 카드 (접기/펼치기, 상태 뱃지, 상세 정보) |
 | WorkListSection | `components/worker/weeklyCalendar/` | 근무 리스트 헤더 + 카드 목록 |
