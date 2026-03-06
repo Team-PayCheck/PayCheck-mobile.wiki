@@ -22,9 +22,10 @@ EmployerStack (하단 탭 네비게이션)
     │           ├─ 프로필 수정 → EmployerProfileEditScreen
     │           ├─ 근무지 관리 → EmployerWorkplaceManageScreen
     │           ├─ 받은 근무요청 → EmployerReceivedRequestsScreen
+    │           ├─ 알림 설정 → NotificationSettingsScreen
     │           └─ 계정 이용/동의 (BottomSheet)
     ├─ 근무자 → EmployerWorkerManageScreen
-    └─ 송금 → EmployerRemittanceManageScreen (🚧 예정)
+    └─ 송금 → EmployerRemittanceManageScreen
 ```
 
 ---
@@ -525,7 +526,7 @@ EmployerStack (하단 탭 네비게이션)
 |------|------|-----------|
 | EmployerHomeScreen | 홈 - 일간 캘린더, 타임라인, 근무 추가/수정 | #17 |
 | EmployerWorkerManageScreen | 직원관리 - 계약 CRUD, 근무자 추가/퇴사 | #12 |
-| EmployerRemittanceManageScreen | 송금관리 (🚧 예정) | - |
+| EmployerRemittanceManageScreen | 송금관리 | #30 |
 | EmployerWorkplaceManageScreen | 근무지 관리 - CRUD | #14 |
 | EmployerProfileEditScreen | 프로필 수정 | #16 |
 | EmployerReceivedRequestsScreen | 받은 근무요청 - 승인/거절 | #16 |
