@@ -96,11 +96,11 @@ interface NotificationStoreState {
 │  useFcmToken() 활성화                                            │
 │      │                                                          │
 │      ▼                                                          │
-│  AsyncStorage에서 push_notification_enabled 확인                 │
+│  GET /api/settings/me → pushEnabled 조회 (2026-03-09 변경)       │
 │      │                                                          │
-│      ├─→ "false" → 토큰 등록하지 않음                            │
+│      ├─→ pushEnabled: false → 토큰 등록하지 않음                 │
 │      │                                                          │
-│      └─→ null 또는 "true" → registerPushToken()                 │
+│      └─→ pushEnabled: true → registerPushToken()                │
 │              │                                                  │
 │              ▼                                                  │
 │          expo-notifications로 Expo Push Token 발급               │
@@ -238,17 +238,31 @@ GET /api/notifications?page=0&size=10&is_read=false
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### 토글 동작
+### 토글 동작 (2026-03-09 변경, PR #41)
+
+기존의 AsyncStorage 로컬 저장 방식에서 **서버 API 동기화 방식**으로 변경됐다.
 
 ```
-토글 OFF → ON:
+[화면 진입]
+  → GET /api/settings/me → { pushEnabled } 로드 → 토글 초기값 설정
+
+[토글 OFF → ON]:
   → 디바이스 알림 권한 확인
   → 권한 OFF → Alert "디바이스 설정에서 알림을 허용해주세요" + 설정 이동
-  → 권한 ON → registerPushToken() + AsyncStorage 저장
+  → 권한 ON → PUT /api/settings/me { pushEnabled: true }
+           → 성공 시 registerPushToken() 호출
 
-토글 ON → OFF:
-  → unregisterPushToken() + AsyncStorage 저장
+[토글 ON → OFF]:
+  → PUT /api/settings/me { pushEnabled: false }
+  → 성공 시 unregisterPushToken() 호출
 ```
+
+| 구분 | 이전 (로컬) | 현재 (서버) |
+|------|------------|------------|
+| 저장소 | AsyncStorage (`PUSH_ENABLED_KEY`) | 서버 DB (`/api/settings/me`) |
+| 다중 디바이스 | 디바이스별 따로 관리 | 계정 단위로 통일 |
+| 훅 연동 | `useFcmToken`가 AsyncStorage 조회 | `useFcmToken`가 `GET /api/settings/me` 조회 |
+| 관련 파일 | `src/api/settings/{index,types}.ts` 신규 생성 | — |
 
 ---
 
@@ -271,6 +285,13 @@ GET /api/notifications?page=0&size=10&is_read=false
 |--------|-----------|------|
 | POST | `/api/notifications/fcm-token` | FCM 토큰 등록 |
 | DELETE | `/api/notifications/fcm-token` | FCM 토큰 삭제 |
+
+### 알림 설정 (2026-03-09 신규, PR #41)
+
+| 메서드 | 엔드포인트 | 설명 |
+|--------|-----------|------|
+| GET | `/api/settings/me` | 사용자 알림 설정 조회 (`pushEnabled` 등) |
+| PUT | `/api/settings/me` | 사용자 알림 설정 갱신 |
 
 ---
 

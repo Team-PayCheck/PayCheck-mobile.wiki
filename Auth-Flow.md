@@ -249,7 +249,11 @@
 │      └─→ 401 Unauthorized (토큰 만료)                           │
 │              │                                                  │
 │              ▼                                                  │
-│          POST /api/auth/refresh (쿠키의 refreshToken 사용)       │
+│          CookieManager.get(baseURL)로 쿠키 직접 조회              │
+│          → Cookie 헤더에 수동 첨부 (RN은 자동 전송 미지원)       │
+│              │                                                  │
+│              ▼                                                  │
+│          POST /api/auth/refresh (Cookie 헤더에 refreshToken)     │
 │              │                                                  │
 │              ├─→ 200 OK                                         │
 │              │       │                                          │
@@ -260,12 +264,24 @@
 │              └─→ 401/403 (refreshToken도 만료)                  │
 │                      │                                          │
 │                      ▼                                          │
-│                  저장된 토큰 삭제                                 │
-│                  쿠키 삭제                                       │
-│                  [로그인 화면]으로 이동                          │
+│                  logoutCallback() 호출                          │
+│                  → 저장된 토큰/쿠키 삭제                         │
+│                  → [로그인 화면]으로 이동                        │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+### React Native 쿠키 처리 주의사항 (2026-03-09 수정, PR #45)
+
+React Native 환경은 Axios의 `withCredentials: true`만으로는 쿠키가 자동 전송되지 않는다. 이에 따라 갱신 인터셉터에서 **쿠키를 수동으로 읽어 헤더에 첨부**하는 구조를 사용한다.
+
+| 이슈 | 이전 구현 | 현재 구현 |
+|------|----------|----------|
+| 리프레시 요청 시 쿠키 전송 | `withCredentials: true`만 사용 → 쿠키 미전송 | `CookieManager.get(baseURL)`로 조회 후 `Cookie` 헤더에 수동 첨부 |
+| 갱신 실패 시 화면 이동 | 콜백 미등록 → 빈 UI | `RootNavigator`에서 `isNavReady` 이후 `setLogoutCallback` 등록 |
+| 로그아웃 API 실패 처리 | 에러 Toast 표시 + 갇힘 | Toast 제거, `finally` 블록이 화면 이동 보장 |
+
+> 📝 향후 계획: PR #65(OPEN)에서 `@react-native-cookies/cookies` 의존성 제거 후 refreshToken을 body로 전송하는 방식으로 전환 예정.
 
 ---
 

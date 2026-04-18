@@ -10,8 +10,8 @@
 |------|------|
 | 대상 사용자 | userType: "WORKER" |
 | 진입점 | WorkerWeeklyCalendarScreen (홈 화면) |
-| 주요 기능 | 주간 근무 조회, 근무 추가 요청, 근무 정정 요청 |
-| API 모듈 | `src/api/workerApi.ts` |
+| 주요 기능 | 주간 근무 조회, 월간 캘린더, 근무 추가/정정 요청, 급여명세서 조회 |
+| API 모듈 | `src/api/worker/` (도메인별 분리) |
 
 ---
 
@@ -145,6 +145,20 @@ interface WorkItem {
   totalSalary: number | null;
 }
 ```
+
+### 근무 리스트 정렬 규칙 (2026-04-09 수정, PR #66)
+
+주간 캘린더의 "이번 주 근무 리스트"는 다음 우선순위로 정렬된다.
+
+| 우선순위 | 상태 | 2차 정렬 |
+|---------|------|---------|
+| 1 | **근무중** (현재 시각이 `startTime`~`endTime` 사이) | `startTime` 오름차순 |
+| 2 | **근무예정** (`SCHEDULED`, 시작 전) | `startTime` 오름차순 |
+| 3 | **근무완료** (`COMPLETED` 또는 종료 시각 경과) | `startTime` 오름차순 |
+
+> 이전에는 `startTime` 역순으로만 정렬되어 현재 진행 중인 근무를 찾기 어려웠다.
+
+구현: `src/components/worker/weeklyCalendar/WorkListSection.tsx`
 
 ---
 
@@ -376,12 +390,60 @@ interface WorkItem {
 
 ---
 
-## 10. API 엔드포인트 요약
+## 10. 계약 목록/급여 상세 API 응답 필드 (2026-03-10, PR #47)
+
+### ContractListItem 확장
+
+백엔드가 `GET /api/worker/contracts` 리스트 응답에 상세 정보를 포함하도록 확장되어, **N+1 API 호출을 제거**했다.
+
+| 필드 | 타입 | 비고 |
+|------|------|------|
+| `workplaceId` | number | 신규 추가 |
+| `workplaceName` | string | 신규 필수 필드 |
+| `paymentDay` | number | 매월 급여지급일 (1~31) |
+| `payrollDeductionType` | string | 4대보험/소득세 공제 방식 |
+| `hourlyWage` | number | 시급 |
+| `status` | string | 활성/비활성 |
+
+**N+1 제거 효과:**
+
+| 시점 | API 호출 횟수 |
+|------|--------------|
+| 이전 (계약 N개) | `getContracts()` 1회 + `getContractDetail()` N회 = **1+N회** |
+| 이후 | `getContracts()` **1회**로 완료 |
+
+영향받은 훅:
+- `useWorkplaces` — `getContractDetail()` 호출 제거, 리스트 응답에서 직접 매핑
+- `useSalaryStatement` — `getContractDetail()` 호출 제거, `calculateSalary`만 호출
+
+### 급여명세서 (SalaryDetailResponse) 확장
+
+급여 상세 화면에서 4대보험 개별 항목과 주휴수당을 표시하기 위한 필드가 추가됐다.
+
+**지급 항목 (PaymentSection)**
+- ✅ `weeklyPaidLeaveAmount` — 주휴수당 (신규)
+- ❌ 가족수당 행 삭제 (백엔드와 미사용 확정)
+
+**공제 항목 (DeductionSection)**
+- ✅ `nationalPension` — 국민연금
+- ✅ `healthInsurance` — 건강보험
+- ✅ `longTermCare` — 장기요양
+- ✅ `employmentInsurance` — 고용보험
+- ❌ 노동조합비 행 삭제
+
+---
+
+## 11. API 엔드포인트 요약
 
 | 메서드 | 엔드포인트 | 설명 |
 |--------|-----------|------|
-| GET | `/api/worker/contracts` | 계약 목록 조회 |
-| GET | `/api/worker/contracts/{id}` | 계약 상세 조회 (근무지명, 시급) |
+| GET | `/api/worker/contracts` | 계약 목록 조회 (상세 필드 포함 — PR #47) |
+| GET | `/api/worker/contracts/{id}` | 계약 상세 조회 |
 | GET | `/api/worker/work-records?startDate=...&endDate=...` | 기간별 근무 기록 조회 |
 | GET | `/api/worker/work-records/{id}` | 근무 기록 상세 조회 |
 | POST | `/api/worker/correction-requests` | 정정요청 생성 (CREATE/UPDATE/DELETE) |
+| GET | `/api/worker/correction-requests` | 보낸 정정요청 목록 |
+| DELETE | `/api/worker/correction-requests/{id}` | 정정요청 취소 |
+| GET | `/api/worker/salaries/{id}` | 급여 상세 (4대보험 개별 항목, 주휴수당 포함) |
+| POST | `/api/worker/salaries/contracts/{id}/calculate` | 급여 계산 (year, month) |
+| GET | `/api/worker/payments` | 송금 내역 목록 |
