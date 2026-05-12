@@ -91,7 +91,7 @@
 │      ▼                                                          │
 │  백엔드 POST /api/auth/kakao/login { kakaoAccessToken }          │
 │      │                                                          │
-│      ├─→ 200 OK (기존 회원)                                      │
+│      ├─→ 200 OK + status="LOGGED_IN" (기존 회원)                 │
 │      │       │                                                  │
 │      │       ▼                                                  │
 │      │   accessToken 저장 (AsyncStorage)                        │
@@ -104,9 +104,15 @@
 │      │       ├─→ WORKER → [WorkerHome]                         │
 │      │       └─→ EMPLOYER → [EmployerHome]                     │
 │      │                                                          │
-│      └─→ 404 Not Found / 401 Unauthorized (신규 회원)            │
+│      ├─→ 200 OK + status="WITHDRAWN_PENDING" (탈퇴 보류 계정)    │
+│      │       │                                                  │
+│      │       ▼                                                  │
+│      │   [WithdrawnAccountSheet] (§3-1 참고)                    │
+│      │                                                          │
+│      └─→ 404 USER_NOT_FOUND (신규 회원)                          │
 │              │                                                  │
 │              ▼                                                  │
+│          signUpStore.mode = "register"                          │
 │          kakaoAccessToken을 signUpStore에 임시 저장              │
 │              │                                                  │
 │              ▼                                                  │
@@ -114,6 +120,103 @@
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+> 💡 카카오 로그인 응답은 2026-05 이후 `KakaoLoginResult` 구조로 변경됐다. `status` 필드(`LOGGED_IN` / `WITHDRAWN_PENDING`)로 분기하며, 신규 사용자는 기존처럼 404로 떨어진다.
+
+---
+
+## 3-1. 탈퇴 계정 복구/재가입 플로우 (2026-05 추가)
+
+회원 탈퇴는 즉시 삭제가 아니라 **soft delete + 30일 유예** 방식이다. 유예 기간 안에 같은 카카오 계정으로 다시 로그인을 시도하면 사용자에게 "복구" 또는 "새 계정으로 가입" 두 가지 선택을 안내한다.
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                  탈퇴 보류 계정 처리 플로우                       │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                 │
+│  [/kakao/login → status="WITHDRAWN_PENDING"]                    │
+│      │                                                          │
+│      │   응답에 withdrawnAccount 포함:                          │
+│      │     • name                                               │
+│      │     • userType ("WORKER" | "EMPLOYER")                   │
+│      │     • withdrawnAt (탈퇴 시각)                            │
+│      │     • profileImageUrl                                    │
+│      │                                                          │
+│      ▼                                                          │
+│  [WithdrawnAccountSheet] 표시                                    │
+│      │                                                          │
+│      ├─→ "기존 계정 복구"                                       │
+│      │       │                                                  │
+│      │       ▼                                                  │
+│      │   POST /api/auth/kakao/restore                          │
+│      │       { kakaoAccessToken }                              │
+│      │       │                                                  │
+│      │       ├─→ 200 OK                                         │
+│      │       │       └─→ User.deletedAt = null                  │
+│      │       │           accessToken/refreshToken 발급          │
+│      │       │           → 자동 로그인 → 메인 화면              │
+│      │       │                                                  │
+│      │       └─→ 실패 → 에러 안내 → 시트 닫기                   │
+│      │                                                          │
+│      └─→ "새 계정으로 가입"                                     │
+│              │                                                  │
+│              ▼                                                  │
+│          signUpStore.mode = "purge-and-register"                │
+│          signUpStore.kakaoAccessToken = (현재 토큰)              │
+│              │                                                  │
+│              ▼                                                  │
+│          [회원가입 화면] (STEP 1부터 재입력)                     │
+│              │                                                  │
+│              ▼                                                  │
+│          [STEP 4] 완료 시점에 분기:                              │
+│          POST /api/auth/kakao/purge-and-register                │
+│              │   (기존 탈퇴 계정 + 산하 데이터 영구 삭제 후      │
+│              │    신규 사용자로 가입, 트랜잭션으로 원자성 보장)   │
+│              ▼                                                  │
+│          새 accessToken/refreshToken 발급 → 로그인 → 메인       │
+│                                                                 │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### 복구 API
+
+**엔드포인트**: `POST /api/auth/kakao/restore`
+
+**Request Body**:
+```json
+{ "kakaoAccessToken": "string" }
+```
+
+**Response Body** (성공 시): `LoginResponse`와 동일 구조(accessToken/refreshToken/userId/name/userType)
+
+| 상태 | 의미 |
+|------|------|
+| 200 OK | 복구 성공 — `User.deletedAt`이 null로 복구되고 토큰 발급 |
+| 400 USER_NOT_WITHDRAWN | 탈퇴 상태가 아닌 계정에 호출 |
+| 404 USER_NOT_FOUND | 등록되지 않은 카카오 계정 |
+
+> ⚠️ 복구는 탈퇴 시 보존된 `UserSettings`만 그대로 유지한다. **사업장/계약/근무기록은 자동 복구되지 않는다** (다른 사용자 데이터 일관성 보호).
+
+### 재가입(영구 삭제 후 신규 가입) API
+
+**엔드포인트**: `POST /api/auth/kakao/purge-and-register`
+
+**Request Body**: `/api/auth/kakao/register`와 동일 (kakaoAccessToken/name/userType/phone/bankName/accountNumber/profileImageUrl)
+
+**Response Body** (성공 시): `LoginResponse`와 동일 구조
+
+| 상태 | 의미 |
+|------|------|
+| 200 OK | 기존 탈퇴 계정 hard delete + 신규 가입 성공 |
+| 400 DUPLICATE_KAKAO_ACCOUNT | 정상 상태 계정에 호출 (탈퇴 계정에만 사용 가능) |
+
+> 백엔드는 한 트랜잭션 안에서 hard delete → register를 순차 처리하며, register 실패 시 hard delete도 함께 롤백되어 데이터 영구 손실을 방지한다.
+
+### 프론트 구현 메모
+
+- `signUpStore`의 `mode` 필드(`"register" | "purge-and-register"`)가 STEP 4 알람 화면에서 어느 API를 호출할지 결정한다.
+- `SignUpNavigator` 마운트 시에는 `reset()`이 아닌 `resetForm()`을 호출해 **mode를 보존**한다. 폼 필드만 초기화하며, mode/kakaoAccessToken은 호출자(WelcomeScreen)가 사전 설정한 값을 유지한다.
+- 일반 신규 가입(404 분기)에서도 `setMode("register")`를 명시 호출해 이전 세션의 mode 잔여를 방지한다.
 
 ---
 
@@ -309,8 +412,11 @@ interface OnboardingState {
 
 **signUpStore** (persist 없음 - 임시 저장):
 ```typescript
+type SignUpMode = "register" | "purge-and-register";
+
 interface SignUpState {
   kakaoAccessToken: string | null;
+  mode: SignUpMode;                  // 회원가입 분기 (탈퇴 계정 재가입 식별)
   userType: "WORKER" | "EMPLOYER" | null;
   profileImageUri: string | null;
   profileImageBase64: string | null;
@@ -320,6 +426,8 @@ interface SignUpState {
   accountNumber: string;
 }
 ```
+
+> `mode`는 STEP 4에서 `kakaoRegisterWithToken` vs `kakaoPurgeAndRegisterWithToken` 분기에 사용된다. `resetForm()`은 폼 필드만, `reset()`은 전체(mode 포함) 초기화.
 
 ### 데이터 흐름
 
@@ -392,7 +500,10 @@ npm install react-native-alert-notification
 
 | 메서드 | 엔드포인트 | 설명 |
 |--------|-----------|------|
-| POST | `/api/auth/kakao/login` | 카카오 로그인 |
+| POST | `/api/auth/kakao/login` | 카카오 로그인 (`status: LOGGED_IN` / `WITHDRAWN_PENDING` 분기) |
 | POST | `/api/auth/kakao/register` | 카카오 회원가입 |
+| POST | `/api/auth/kakao/restore` | 탈퇴 계정 복구 (deletedAt=null) |
+| POST | `/api/auth/kakao/purge-and-register` | 탈퇴 계정 영구 삭제 후 신규 가입 |
 | POST | `/api/auth/refresh` | 토큰 갱신 |
 | POST | `/api/auth/logout` | 로그아웃 |
+| DELETE | `/api/auth/withdraw` | 회원 탈퇴 (soft delete + 30일 유예) |
